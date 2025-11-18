@@ -50,6 +50,7 @@ limitations under the License.
 
 #include "math.hpp"
 #include "utils.h"
+#include "nvtx_utils.h"
 
 using namespace cute;
 
@@ -1454,6 +1455,7 @@ torch::Tensor fp8_scaled_mm(
     const torch::Tensor& scales_b,
     const torch::Dtype& out_dtype,
     const c10::optional<torch::Tensor>& bias) {
+  NVTX_SCOPED_RANGE_COLOR("fp8_scaled_mm", NVTX_COLOR_GEMM);
   TORCH_CHECK(mat_a.is_cuda(), "mat_a must be a CUDA tensor");
   TORCH_CHECK(mat_b.is_cuda(), "mat_b must be a CUDA tensor");
   TORCH_CHECK(mat_a.dim() == 2, "mat_a must be a 2D tensor");

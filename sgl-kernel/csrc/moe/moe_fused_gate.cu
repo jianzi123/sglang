@@ -8,6 +8,7 @@
 
 #include <cfloat>
 #include <type_traits>
+#include "nvtx_utils.h"
 template <typename T, int N>
 using AlignedArray = cutlass::AlignedArray<T, N>;
 using bfloat16_t = cutlass::bfloat16_t;
@@ -385,6 +386,7 @@ std::vector<at::Tensor> moe_fused_gate(
     int64_t num_fused_shared_experts,
     double routed_scaling_factor,
     bool apply_routed_scaling_factor_on_output) {
+  NVTX_MOE_RANGE("moe_fused_gate");
   TORCH_CHECK(input.dtype() == bias.dtype(), "input and bias should have the same dtype");
 
   int64_t num_rows = input.size(0);
@@ -519,5 +521,6 @@ std::vector<at::Tensor> moe_fused_gate(
       TORCH_CHECK(false, "Unsupported data type for moe_fused_gate");
     }
   }
+  NVTX_RANGE_POP();
   return {output, indices};
 }

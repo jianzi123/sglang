@@ -27,6 +27,7 @@ limitations under the License.
 #include "cutlass_sm100_mla/device/sm100_mla.hpp"
 #include "cutlass_sm100_mla/kernel/sm100_mla_tile_scheduler.hpp"
 #include "utils.h"
+#include "nvtx_utils.h"
 
 // clang-format off
 #if !defined(CUDA_VERSION) || CUDA_VERSION < 12040
@@ -186,6 +187,8 @@ void runMla(
     double sm_scale,
     int64_t num_kv_splits,
     cudaStream_t stream) {
+  NVTX_ATTENTION_RANGE("cutlass_mla_runMla");
+
   using MlaSm100Type = MlaSm100<Element, IsPaged128, PersistenceOption>;
   typename MlaSm100Type::Fmha fmha;
   auto arguments = args_from_options<MlaSm100Type>(out, q_nope, q_pe, kv_c_and_k_pe_cache, seq_lens, page_table, sm_scale, num_kv_splits);
@@ -195,6 +198,7 @@ void runMla(
   CUTLASS_CHECK(fmha.initialize(arguments, workspace.data_ptr(), stream));
 
   CUTLASS_CHECK(fmha.run(arguments, workspace.data_ptr(), stream));
+  NVTX_RANGE_POP();
 }
 
 #define DISPATCH_BOOL(expr, const_expr, ...) \

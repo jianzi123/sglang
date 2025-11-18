@@ -151,6 +151,7 @@ from sglang.srt.utils import (
     xpu_has_xmx_support,
 )
 from sglang.srt.utils.nvtx_pytorch_hooks import PytHooks
+from sglang.srt.utils.nvtx_utils import nvtx_forward_range
 from sglang.srt.utils.offloader import (
     create_offloader_from_server_args,
     get_offloader,
@@ -2094,22 +2095,23 @@ class ModelRunner:
         skip_attn_backend_init: bool = False,
         pp_proxy_tensors=None,
     ) -> Union[LogitsProcessorOutput, PPProxyTensors]:
-        if not skip_attn_backend_init:
-            if self.server_args.enable_pdmux:
-                self.decode_attn_backend.init_forward_metadata(forward_batch)
-                forward_batch.attn_backend = self.decode_attn_backend
-            else:
-                self.attn_backend.init_forward_metadata(forward_batch)
-        # FIXME: add pp_proxy_tensors arg to all models
-        kwargs = {}
-        if self.support_pp:
-            kwargs["pp_proxy_tensors"] = pp_proxy_tensors
-        return self.model.forward(
-            forward_batch.input_ids,
-            forward_batch.positions,
-            forward_batch,
-            **kwargs,
-        )
+        with nvtx_forward_range("decode"):
+            if not skip_attn_backend_init:
+                if self.server_args.enable_pdmux:
+                    self.decode_attn_backend.init_forward_metadata(forward_batch)
+                    forward_batch.attn_backend = self.decode_attn_backend
+                else:
+                    self.attn_backend.init_forward_metadata(forward_batch)
+            # FIXME: add pp_proxy_tensors arg to all models
+            kwargs = {}
+            if self.support_pp:
+                kwargs["pp_proxy_tensors"] = pp_proxy_tensors
+            return self.model.forward(
+                forward_batch.input_ids,
+                forward_batch.positions,
+                forward_batch,
+                **kwargs,
+            )
 
     def forward_extend(
         self,
@@ -2117,29 +2119,30 @@ class ModelRunner:
         skip_attn_backend_init: bool = False,
         pp_proxy_tensors=None,
     ) -> Union[LogitsProcessorOutput, PPProxyTensors]:
-        kwargs = {}
-        if self.support_pp:
-            kwargs["pp_proxy_tensors"] = pp_proxy_tensors
-        if forward_batch.input_embeds is not None:
-            kwargs["input_embeds"] = forward_batch.input_embeds.bfloat16()
-        if not self.is_generation:
-            kwargs["get_embedding"] = True
+        with nvtx_forward_range("extend"):
+            kwargs = {}
+            if self.support_pp:
+                kwargs["pp_proxy_tensors"] = pp_proxy_tensors
+            if forward_batch.input_embeds is not None:
+                kwargs["input_embeds"] = forward_batch.input_embeds.bfloat16()
+            if not self.is_generation:
+                kwargs["get_embedding"] = True
 
-        if (
-            self.piecewise_cuda_graph_runner is not None
-            and self.piecewise_cuda_graph_runner.can_run(forward_batch)
-        ):
-            return self.piecewise_cuda_graph_runner.replay(forward_batch, **kwargs)
+            if (
+                self.piecewise_cuda_graph_runner is not None
+                and self.piecewise_cuda_graph_runner.can_run(forward_batch)
+            ):
+                return self.piecewise_cuda_graph_runner.replay(forward_batch, **kwargs)
 
-        if not skip_attn_backend_init:
-            self.attn_backend.init_forward_metadata(forward_batch)
+            if not skip_attn_backend_init:
+                self.attn_backend.init_forward_metadata(forward_batch)
 
-        return self.model.forward(
-            forward_batch.input_ids,
-            forward_batch.positions,
-            forward_batch,
-            **kwargs,
-        )
+            return self.model.forward(
+                forward_batch.input_ids,
+                forward_batch.positions,
+                forward_batch,
+                **kwargs,
+            )
 
     def forward_idle(
         self, forward_batch: ForwardBatch, pp_proxy_tensors=None
@@ -2160,20 +2163,21 @@ class ModelRunner:
         reinit_attn_backend: bool = False,
         forward_count: int = 1,
     ) -> LogitsProcessorOutput:
-        if forward_batch.split_index == 0 or reinit_attn_backend:
-            self.attn_backend.init_forward_metadata(forward_batch)
-        next_split_index = min(
-            forward_batch.split_index + forward_count,
-            self.model_config.num_hidden_layers,
-        )
-        ret = self.model.forward_split_prefill(
-            forward_batch.input_ids,
-            forward_batch.positions,
-            forward_batch,
-            (forward_batch.split_index, next_split_index),
-        )
-        forward_batch.split_index = next_split_index
-        return ret
+        with nvtx_forward_range("split_prefill"):
+            if forward_batch.split_index == 0 or reinit_attn_backend:
+                self.attn_backend.init_forward_metadata(forward_batch)
+            next_split_index = min(
+                forward_batch.split_index + forward_count,
+                self.model_config.num_hidden_layers,
+            )
+            ret = self.model.forward_split_prefill(
+                forward_batch.input_ids,
+                forward_batch.positions,
+                forward_batch,
+                (forward_batch.split_index, next_split_index),
+            )
+            forward_batch.split_index = next_split_index
+            return ret
 
     def forward(
         self,
